@@ -2,16 +2,19 @@
 
 import { client } from "@/lib/hono";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { InferRequestType } from "hono/client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
+export type ToolkitSlug = InferRequestType<
+	typeof client.api.connect.$post
+>["json"]["toolkit"];
 export type Message = {
 	role: "user" | "assistant";
 	content: string;
 };
 
 export type Toolkit = {
-	slug: string;
+	slug: ToolkitSlug; // was: string
 	name: string;
 	logo: string;
 	isConnected: boolean;
@@ -39,7 +42,7 @@ export function useToolkits(onlyConnected = false) {
 			nextCursor: string | null;
 		}> => {
 			const res = await client.api.toolkits.$get({
-				query: { connected: String(onlyConnected) },
+				query: { connected: onlyConnected ? "true" : "false" },
 			});
 
 			if (!res.ok) throw new Error("Failed to fetch toolkits");
@@ -66,7 +69,7 @@ export function useToolkits(onlyConnected = false) {
  */
 export function useConnectToolkit() {
 	return useMutation({
-		mutationFn: async (toolkit: string) => {
+		mutationFn: async (toolkit: ToolkitSlug) => {
 			const res = await client.api.connect.$post({
 				json: { toolkit },
 			});
@@ -78,7 +81,7 @@ export function useConnectToolkit() {
 		onSuccess: (data) => {
 			// Open the Composio OAuth page in a new tab
 			if (data.redirectUrl) {
-			window.location.assign(data.redirectUrl);
+				window.location.assign(data.redirectUrl);
 				// window.open(data.redirectUrl, "_self", "noopener,noreferrer");
 			}
 		},
@@ -120,4 +123,3 @@ export function useDisconnectToolkit() {
  *     setAssistantMessage(prev => prev + chunk);
  *   }
  */
-

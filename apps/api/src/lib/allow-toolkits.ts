@@ -20,4 +20,8 @@ export const ALLOWED_TOOLKITS = [
   "figma",
 ] as const;
 
-export type AllowedToolkit = (typeof ALLOWED_TOOLKITS)[number];
+export type ToolkitSlug = (typeof ALLOWED_TOOLKITS)[number];
+
+export const isToolkitSlug = (slug: string): slug is ToolkitSlug =>
+	(ALLOWED_TOOLKITS as readonly string[]).includes(slug);
+

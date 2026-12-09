@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { getOrCreateSession } from "../lib/session";
 import type { CloudflareBindings } from "../types";
-import { ALLOWED_TOOLKITS } from "../lib/allow-toolkits";
+import { ALLOWED_TOOLKITS, isToolkitSlug } from "../lib/allow-toolkits";
 import { zValidator } from "@hono/zod-validator";
 
 const querySchema = z.object({
@@ -28,20 +28,22 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
 			...(cursor && { nextCursor: cursor }),
 		});
 
-		const toolkits = result.items.map((toolkit) => {
+		const toolkits = result.items.flatMap((toolkit) => {
+			if (!isToolkitSlug(toolkit.slug)) return [];
 			const active = toolkit.connection?.isActive ?? false;
-			return {
-				slug: toolkit.slug,
-				name: toolkit.name,
-				logo: toolkit.logo,	
-				isConnected: active,
-				// only present when connected, used to disconnect
-				connectedAccountId: active
-					? (toolkit.connection?.connectedAccount?.id ?? null)
-					: null,
-			};
+			return [
+				{
+					slug: toolkit.slug,
+					name: toolkit.name,
+					logo: toolkit.logo,
+					isConnected: active,
+					// only present when connected, used to disconnect
+					connectedAccountId: active
+						? (toolkit.connection?.connectedAccount?.id ?? null)
+						: null,
+				},
+			];
 		});
-
 		return c.json({
 			toolkits,
 			nextCursor: result.cursor ?? null,
