@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { ExternalLink } from "lucide-react";
+import { ArrowUpIcon, ExternalLink, SquareIcon, WrenchIcon } from "lucide-react";
+import { Streamdown } from "streamdown";
 import { cn } from "@/lib/utils";
 
 import type { UIMessage } from "ai";
@@ -11,31 +12,32 @@ import { useAuth } from "@clerk/nextjs";
 
 import GridLoader from "./loader/grid-load";
 
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import {
-	Conversation,
-	ConversationContent,
-	ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
+	InputGroup,
+	InputGroupAddon,
+	InputGroupButton,
+	InputGroupTextarea,
+} from "@/components/ui/input-group";
+import { Message, MessageContent } from "@/components/ui/message";
 import {
-	Message,
-	MessageContent,
-	MessageResponse,
-} from "@/components/ai-elements/message";
+	MessageScroller,
+	MessageScrollerButton,
+	MessageScrollerContent,
+	MessageScrollerItem,
+	MessageScrollerProvider,
+	MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
 import {
-	Tool,
-	ToolHeader,
-	ToolContent,
-	ToolInput,
-	ToolOutput,
-} from "@/components/ai-elements/tool";
-import {
-	PromptInput,
-	PromptInputBody,
-	PromptInputTextarea,
-	PromptInputFooter,
-	PromptInputSubmit,
-	PromptInputProvider,
-} from "@/components/ai-elements/prompt-input";
+	Trace,
+	TraceCollapsible,
+	TraceCollapsibleContent,
+	TraceCollapsibleTrigger,
+	TraceIcon,
+	TraceLine,
+	TraceTitle,
+} from "@/components/ui/trace";
 import { VoiceButton } from "./voice-button";
 
 interface ChatWindowProps {
@@ -121,6 +123,9 @@ function extractLinks(
 	return out;
 }
 
+const toText = (v: unknown) =>
+	typeof v === "string" ? v : JSON.stringify(v, null, 2);
+
 /* --------------------------------- component -------------------------------- */
 
 export function ChatWindow({
@@ -132,32 +137,35 @@ export function ChatWindow({
 	onConversationFinished,
 }: ChatWindowProps) {
 	const { getToken } = useAuth();
-const [stableId] = useState(() => chatId ?? crypto.randomUUID());
-const chatIdRef = useRef<string | null>(chatId ?? null);
-const textareaRef = useRef<HTMLTextAreaElement>(null);
-	const { messages, sendMessage, status, error,stop } = useChat({
-	id: stableId,
-	messages: initialMessages,
-	transport: new DefaultChatTransport({
-		api: `${process.env.NEXT_PUBLIC_API_URL}/api/chat`,
-		headers: async () => {
-			const token = await getToken();
-			return { Authorization: `Bearer ${token}` };
-		},
-		body: () => ({ agentId, chatId: chatIdRef.current }),
-		fetch: async (input, init) => {
-			const response = await fetch(input, init);
-			if (response.status === 402) onInsufficientCredits?.();
-			const newChatId = response.headers.get("X-Chat-Id");
-			if (newChatId && newChatId !== chatIdRef.current) {
-				chatIdRef.current = newChatId;
-				onChatCreated?.(newChatId);
-			}
-			return response;
-		},
-	}),
-	onFinish: () => onConversationFinished?.(),
-});
+	const [stableId] = useState(() => chatId ?? crypto.randomUUID());
+	const chatIdRef = useRef<string | null>(chatId ?? null);
+	const formRef = useRef<HTMLFormElement>(null);
+	const [text, setText] = useState("");
+
+	const { messages, sendMessage, status, error, stop } = useChat({
+		id: stableId,
+		messages: initialMessages,
+		transport: new DefaultChatTransport({
+			api: `${process.env.NEXT_PUBLIC_API_URL}/api/chat`,
+			headers: async () => {
+				const token = await getToken();
+				return { Authorization: `Bearer ${token}` };
+			},
+			body: () => ({ agentId, chatId: chatIdRef.current }),
+			fetch: async (input, init) => {
+				const response = await fetch(input, init);
+				if (response.status === 402) onInsufficientCredits?.();
+				const newChatId = response.headers.get("X-Chat-Id");
+				if (newChatId && newChatId !== chatIdRef.current) {
+					chatIdRef.current = newChatId;
+					onChatCreated?.(newChatId);
+				}
+				return response;
+			},
+		}),
+		onFinish: () => onConversationFinished?.(),
+	});
+
 	const isStreaming = status === "submitted" || status === "streaming";
 	const lastMessage = messages.at(-1);
 
@@ -173,68 +181,114 @@ const textareaRef = useRef<HTMLTextAreaElement>(null);
 			lastMessage?.role === "assistant" &&
 			!hasVisibleContent(lastMessage));
 
-	function handleSend(text: string) {
-		const t = text.trim();
+	function handleSend(value: string) {
+		const t = value.trim();
 		if (!t || isStreaming) return;
 		sendMessage({ text: t });
 	}
 
 	return (
-		<div className="flex flex-col h-full min-h-0 min-w-0">
+		<div className="flex h-full min-h-0 min-w-0 flex-col">
 			{/* Messages */}
-			<Conversation className="flex-1 min-h-0 thin-scrollbar">
-				<ConversationContent className="gap-4 px-4 py-6">
-					{messages.length === 0 && !isThinking && <EmptyState />}
+			<MessageScrollerProvider autoScroll>
+				<MessageScroller className="min-h-0 flex-1">
+					<MessageScrollerViewport className="thin-scrollbar">
+						<MessageScrollerContent className="gap-4 px-4 py-6">
+							{messages.length === 0 && !isThinking && <EmptyState />}
 
-					{messages.map((message, index) => {
-						const isLast = index === messages.length - 1;
+							{messages.map((message, index) => {
+								const isLast = index === messages.length - 1;
 
-						if (
-							isLast &&
-							message.role === "assistant" &&
-							!hasVisibleContent(message) &&
-							isThinking
-						) {
-							return null;
-						}
+								if (
+									isLast &&
+									message.role === "assistant" &&
+									!hasVisibleContent(message) &&
+									isThinking
+								) {
+									return null;
+								}
 
-						return (
-							<MessageRow
-								key={message.id}
-								role={message.role}
-								parts={message.parts}
-							/>
-						);
-					})}
+								return (
+									<MessageScrollerItem
+										key={message.id}
+										messageId={message.id}
+										scrollAnchor={message.role === "user"}
+									>
+										<MessageRow
+											role={message.role}
+											parts={message.parts}
+											streaming={isStreaming}
+										/>
+									</MessageScrollerItem>
+								);
+							})}
 
-					{isThinking && <ThinkingIndicator />}
+							{isThinking && <ThinkingIndicator />}
 
-					{error && (
-						<p className="text-sm text-destructive text-center">
-							Something went wrong. Please try again.
-						</p>
-					)}
-				</ConversationContent>
-				<ConversationScrollButton />
-			</Conversation>
+							{error && (
+								<p className="text-center text-sm text-destructive">
+									Something went wrong. Please try again.
+								</p>
+							)}
+						</MessageScrollerContent>
+					</MessageScrollerViewport>
+					<MessageScrollerButton />
+				</MessageScroller>
+			</MessageScrollerProvider>
 
 			{/* Input bar */}
 			<div className="shrink-0 border-t border-border/50 px-3 py-3">
-			<PromptInputProvider>
-				<PromptInput onSubmit={({ text }) => handleSend(text)}>
-					<PromptInputBody>
-						<PromptInputTextarea
+				<form
+					ref={formRef}
+					onSubmit={(e) => {
+						e.preventDefault();
+						handleSend(text);
+						setText("");
+					}}
+				>
+					<InputGroup>
+						<InputGroupTextarea
+							value={text}
+							onChange={(e) => setText(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" && !e.shiftKey) {
+									e.preventDefault();
+									formRef.current?.requestSubmit();
+								}
+							}}
 							disabled={isStreaming}
 							placeholder="Ask the agent to do something…"
+							className="p-3"
 						/>
-					</PromptInputBody>
-					<PromptInputFooter className="justify-end">
-					<VoiceButton disabled={isStreaming} />
-						<PromptInputSubmit status={status}  onStop={stop} />
-					</PromptInputFooter>
-				</PromptInput>
-				</PromptInputProvider>
-				<p className="mt-1.5 text-[11px] text-muted-foreground/40 text-center">
+						<InputGroupAddon align="block-end" className="justify-end gap-2">
+							 <VoiceButton disabled={isStreaming} value={text} onChange={setText} />
+							{isStreaming ? (
+								<InputGroupButton
+									type="button"
+									size="icon-sm"
+									variant="default"
+									className="rounded-full"
+									aria-label="Stop"
+									onClick={stop}
+								>
+									<SquareIcon />
+								</InputGroupButton>
+							) : (
+								<InputGroupButton
+									type="submit"
+									size="icon-sm"
+									variant="default"
+									className="rounded-full"
+									aria-label="Send"
+									disabled={!text.trim()}
+								>
+									<ArrowUpIcon />
+								</InputGroupButton>
+							)}
+						</InputGroupAddon>
+					</InputGroup>
+				</form>
+				<p className="mt-1.5 text-center text-[11px] text-muted-foreground/40">
 					Enter to send · Shift+Enter for new line
 				</p>
 			</div>
@@ -247,18 +301,38 @@ const textareaRef = useRef<HTMLTextAreaElement>(null);
 function MessageRow({
 	role,
 	parts,
+	streaming,
 }: {
 	role: "user" | "assistant" | "system";
 	parts: UIMessage["parts"];
+	streaming: boolean;
 }) {
 	// keep the original order: text, tool card, text...
 	const visible = parts.filter(
 		(p) => (p.type === "text" && !!p.text?.length) || asToolPart(p) !== null,
 	);
 
+	if (role === "user") {
+		return (
+			<Message align="end" className="min-w-0">
+				<MessageContent className="min-w-0">
+					{visible.map((part, i) =>
+						part.type === "text" ? (
+							<Bubble key={i} align="end" variant="muted">
+								<BubbleContent className="wrap-anywhere whitespace-pre-wrap">
+									{part.text}
+								</BubbleContent>
+							</Bubble>
+						) : null,
+					)}
+				</MessageContent>
+			</Message>
+		);
+	}
+
 	return (
-		<Message from={role} className="min-w-0">
-			<MessageContent className="min-w-0 wrap-anywhere">
+		<Message className="min-w-0">
+			<MessageContent className="min-w-0 gap-2 wrap-anywhere">
 				{visible.map((part, i) => {
 					const tool = asToolPart(part);
 
@@ -267,15 +341,16 @@ function MessageRow({
 							<ToolBlock
 								key={tool.toolCallId ?? `${tool.type}-${i}`}
 								part={tool}
+								streaming={streaming}
 							/>
 						);
 					}
 
 					if (part.type === "text") {
 						return (
-							<MessageResponse key={i} className="wrap-anywhere">
+							<Streamdown key={i} className="wrap-anywhere">
 								{part.text}
-							</MessageResponse>
+							</Streamdown>
 						);
 					}
 					return null;
@@ -287,35 +362,67 @@ function MessageRow({
 
 /* --------------------------------- tool card --------------------------------- */
 
-function ToolBlock({ part }: { part: ToolPart }) {
+function ToolBlock({ part, streaming }: { part: ToolPart; streaming: boolean }) {
 	const done = part.state === "output-available";
+	const failed = part.state === "output-error";
 
 	const links = useMemo(
 		() => (done ? extractLinks(part.output) : []),
 		[done, part.output],
 	);
 
-	// ToolHeader for dynamic tools needs toolName; static tools read it from `type`
-	const headerProps =
+	const name = (
 		part.type === "dynamic-tool"
-			? ({ type: "dynamic-tool", toolName: part.toolName ?? "tool" } as const)
-			: ({ type: part.type } as const);
+			? (part.toolName ?? "tool")
+			: part.type.replace(/^tool-/, "")
+	).replace(/[_-]+/g, " ");
+
+	const line = (
+		<TraceLine
+			status={
+				failed
+					? "error"
+					: done
+						? undefined
+						: streaming
+							? "running"
+							: "error"
+			}
+		>
+			<TraceIcon>
+				<WrenchIcon />
+			</TraceIcon>
+			<TraceTitle>
+				{done ? "Ran" : failed || !streaming ? "Failed to run" : "Running"} {name}
+			</TraceTitle>
+		</TraceLine>
+	);
 
 	return (
 		<div className="w-full min-w-0 space-y-2">
-			<Tool>
-				<ToolHeader
-					{...(headerProps as any)}
-					state={part.state ?? "input-streaming"}
-				/>
-				<ToolContent>
-					{part.input !== undefined && <ToolInput input={part.input as any} />}
-					<ToolOutput
-						output={part.output as any}
-						errorText={part.errorText}
-					/>
-				</ToolContent>
-			</Tool>
+			<Trace>
+				{done || failed ? (
+					<TraceCollapsible>
+						<TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+						<TraceCollapsibleContent className="space-y-2">
+							{part.input !== undefined && (
+								<CodeBlock size="sm">
+									<CodeBlockContent wrap className="max-h-64">
+										{toText(part.input)}
+									</CodeBlockContent>
+								</CodeBlock>
+							)}
+							<CodeBlock size="sm">
+								<CodeBlockContent wrap className="max-h-64">
+									{failed ? (part.errorText ?? "Error") : toText(part.output)}
+								</CodeBlockContent>
+							</CodeBlock>
+						</TraceCollapsibleContent>
+					</TraceCollapsible>
+				) : (
+					line
+				)}
+			</Trace>
 
 			{/* link buttons stay visible even when the tool card is collapsed */}
 			{links.length > 0 && (
@@ -357,16 +464,16 @@ function ThinkingIndicator() {
 				pattern="frame"
 				size="sm"
 			/>
-			<span className="font-medium text-sm">Thinking</span>
+			<span className="text-sm font-medium">Thinking</span>
 		</div>
 	);
 }
 
 function EmptyState() {
 	return (
-		<div className="flex flex-col items-center justify-center h-full text-center text-muted-foreground gap-2 mt-24">
+		<div className="mt-24 flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
 			<p className="text-base font-medium text-foreground">AI Agent ready</p>
-			<p className="text-sm max-w-xs">
+			<p className="max-w-xs text-sm">
 				Ask this agent to send emails, create GitHub issues, post to Slack, and
 				more.
 			</p>

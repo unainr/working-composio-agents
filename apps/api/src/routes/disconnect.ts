@@ -19,12 +19,20 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   "/",
   zValidator("json", DisconnectBodySchema),
   async (c) => {
+    const userId = c.get("userId");
       const composio = createComposio(c.env);
     const { connectedAccountId } = c.req.valid("json");
-
+	// ownership: only accounts that belong to THIS user can be deleted
+		const { items } = await composio.connectedAccounts.list({
+			userIds: [userId],
+			limit: 100,
+		});
+		if (!items.some((a) => a.id === connectedAccountId)) {
+			return c.json({ error: "Connection not found" }, 404);
+		}
     await composio.connectedAccounts.delete(connectedAccountId);
 
-    return c.json({ success: true });
+    return c.json({ success: true },200);
   }
 );
 
